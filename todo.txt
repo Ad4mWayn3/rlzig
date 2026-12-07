@@ -22,11 +22,15 @@ textures drawing
 editor features
 	drawable background
 
+DONE
+  game
+    return the index of the colliding object when moving the player
+    make bouncy blocks work from any direction, not just below
+
 TODO
   core
     multiple key assignments for the same action
   game
-*   return the index of the colliding object when moving the player
-    make bouncy blocks work from any direction, not just below
+  
   editor
     ignore map interactions when the player presses buttons
