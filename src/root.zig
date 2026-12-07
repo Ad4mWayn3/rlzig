@@ -214,7 +214,7 @@ pub const Player = struct {
             .y = r.y + r.height/2.0};
     }
 
-	pub fn pos(self: *@This()) rl.Vector2 { return .{.x = self.x, .y = self.y}; }
+    pub fn pos(self: *@This()) rl.Vector2 { return .{.x = self.x, .y = self.y};}
 };
 
 pub fn EnumMap(EnumKey: type, Value: type) type {

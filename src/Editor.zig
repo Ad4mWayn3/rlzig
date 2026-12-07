@@ -9,7 +9,7 @@ const Self = @This();
 const kInputs = [_]rl.KeyboardKey{ .e, .s, .d, .f };
 const tileSizes = [_]f32{ 64, 32, 16, 8 };
 
-const Material = enum {
+pub const Material = enum {
     normal,
     impulse,
     bounce,
@@ -223,8 +223,11 @@ fn handleBuildInput(self: *Self) !void {
         self.box_tail = mousePos;
     } else if (rl.isMouseButtonDown(.left)) {
         self.box_tail = mousePos;
-    } else if (rl.isMouseButtonReleased(.left) and self.box_tail.equals(self.box_tip) == 0) {
-        try self.map.append(self.gpa, self.grid.alignAndFitRec(root.rectangleTipTail(self.box_tip, self.box_tail)));
+    } else if (rl.isMouseButtonReleased(.left)
+        and self.box_tail.equals(self.box_tip) == 0
+    ) {
+        try self.map.append(self.gpa, self.grid.alignAndFitRec(
+            root.rectangleTipTail(self.box_tip, self.box_tail)));
         try self.materials.append(self.gpa, self.box_material);
         try self.selected.resize(self.gpa, self.map.items.len, false);
     } else {
@@ -253,7 +256,9 @@ fn handleEditInput(self: *Self) !void {
         self.selector_tail = mousePos;
         if (mouseDelta.lengthSqr() == 0.0) break :l1;
         for (self.map.items, 0..) |rec, i| {
-            if (rl.checkCollisionRecs(root.rectangleTipTail(self.selector_tip, self.selector_tail), rec)) {
+            if (rl.checkCollisionRecs(root.rectangleTipTail(self.selector_tip,
+                self.selector_tail), rec)
+            ) {
                 self.selected.set(i);
             } else if (!rl.isKeyDown(.left_shift))
                 self.selected.unset(i);
@@ -272,7 +277,8 @@ fn handleEditInput(self: *Self) !void {
     }
 
     if (rl.isKeyPressed(.delete)) {
-        var indexes = try std.ArrayList(usize).initCapacity(self.gpa, self.map.items.len);
+        var indexes = try std.ArrayList(usize).initCapacity(self.gpa,
+            self.map.items.len);
         defer indexes.deinit(self.gpa);
         for (0..bitLen) |i| if (self.selected.isSet(i)) {
             try indexes.append(self.gpa, i);
@@ -282,7 +288,8 @@ fn handleEditInput(self: *Self) !void {
 
         // for some reason, this line is causing an assertion failure
         self.materials.orderedRemoveMany(indexes.items);
-        const newlen = @as(i64, @intCast(bitLen)) - @as(i64, @intCast(indexes.items.len));
+        const newlen = @as(i64, @intCast(bitLen)) - @as(i64, @intCast(
+            indexes.items.len));
         if (newlen < 0) unreachable;
         try self.selected.resize(self.gpa, @as(usize, @intCast(newlen)), false);
     } else if (rl.isMouseButtonDown(.middle)) {
@@ -294,10 +301,15 @@ fn handleEditInput(self: *Self) !void {
     } else if (rl.isKeyPressed(.c)) {
         const count = self.selected.count();
         try self.map.ensureTotalCapacity(self.gpa, self.map.items.len + count);
+        try self.materials.ensureTotalCapacity(self.gpa, self.map.items.len
+            + count);
         try self.selected.resize(self.gpa, bitLen + count, true);
         for (0..bitLen) |i| {
             if (!self.selected.isSet(i)) continue;
-            try self.map.append(self.gpa, root.translate(rl.Rectangle, .{ .x = 10, .y = 10 }, self.map.items[i]));
+            const material = self.materials.items[i];
+            try self.materials.append(self.gpa, material);
+            try self.map.append(self.gpa, root.translate(rl.Rectangle,
+                .{ .x = 10, .y = 10 }, self.map.items[i]));
             self.selected.unset(i);
         }
     }

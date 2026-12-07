@@ -8,14 +8,13 @@ const Input = rlzig.Input;
 const Seconds = f32;
 const Player = rlzig.Player;
 
+const PropMaterial = @import("Editor.zig").Material;
+
 const Collision = struct {
+    // material: PropMaterial,
     horizontal: bool,
     vertical: bool,
     onGround: bool,
-};
-
-const PropMaterial = enum(u4) {
-    default = 0, rubber, ice, impulse,
 };
 
 const InputName = enum(u4) {
@@ -37,54 +36,77 @@ const InputMap = struct {
 };
 
 var inputMap = InputMap{ .parent = .new(&.{
-    .{ .up,    .{ .keyboard = .e } },
-    .{ .down,  .{ .keyboard = .d } },
-    .{ .left,  .{ .keyboard = .s } },
+    .{ .up, .{ .keyboard = .e } },
+    .{ .down, .{ .keyboard = .d } },
+    .{ .left, .{ .keyboard = .s } },
     .{ .right, .{ .keyboard = .f } },
-    .{ .jump,  .{ .keyboard = .space } },
-    .{ .duck,  .{ .keyboard = .z } },
+    .{ .jump, .{ .keyboard = .space } },
+    .{ .duck, .{ .keyboard = .z } },
 }) };
 
 const Physics = struct {
     const Float = f32;
-    gravity: Float = 2000.0,
-    hAccel: Float = 2000.0,
-    maxHVel: Float = 400.0,
+    // gravity: Float = 2000.0,
+    // hAccel: Float = 2000.0,
+    // maxHVel: Float = 400.0,
+    // jumpImpulse: Float = 608,
+    // minSpeedThreshold: Float = 1e-4,
+
+    gravity: Float = 2000,
+    hAccel: Float = 2000,
+    hAccelBoost: Float = 3000,
+    maxHVel: Float = 400,
+    maxHVelBoost: Float = 900,
     jumpImpulse: Float = 608,
+    jumpImpulseBoost: Float = 800,
     minSpeedThreshold: Float = 1e-4,
 };
 
-var physics: Physics = .{};
+const Flags = enum {
+    opposing_horizontal_speed,
+    active_impulse,
+};
+
+var physics: Physics = undefined;
 
 gpa: std.mem.Allocator,
 map: []rl.Rectangle,
 prop_materials: []PropMaterial,
 player: Player,
+prev_vel: rl.Vector2,
 camera: rl.Camera2D,
 deadzone: rl.Rectangle,
 rmd: rl.Vector2,
 collision: Collision,
 print_buffer: []u8,
 input_held_time: [InputMap.Parent.count]Seconds,
-moving_opposite_h: bool = false,
+// moving_opposite_h: bool = false,
+flags: std.EnumSet(Flags),
 moving_opposite_t: Seconds = 0.0,
 init_drag_vel: rl.Vector2 = .{ .x = 0, .y = 0 },
 
-pub fn init(self: *Self, gpa: std.mem.Allocator, map: []rl.Rectangle, print_buffer: []u8) !void {
+pub fn init(self: *Self, gpa: std.mem.Allocator, map: []rl.Rectangle,
+    materials: []PropMaterial, print_buffer: []u8
+) !void {
     self.gpa = gpa;
-    const buf = try self.gpa.alloc(u8, 32);
-    self.gpa.free(buf);
+    // const buf = try self.gpa.alloc(u8, 32);
+    // self.gpa.free(buf);
+    const buf = try rlzig.loadFileDynamic(self.gpa, "physics.zon", true, null);
+    defer self.gpa.free(buf);
+    physics = try std.zon.parse.fromSlice(Physics, self.gpa, buf[0 .. buf.len - 1 :0], null, .{});
 
     self.input_held_time = .{0.0} ** InputMap.Parent.count;
+    self.flags = .initEmpty();
     self.map = map;
-    self.prop_materials = try self.gpa.alloc(PropMaterial, self.map.len);
+    self.prop_materials = materials;
     self.print_buffer = print_buffer;
     self.rmd = .{ .x = 0, .y = 0 };
     self.collision = .{ .horizontal = false, .vertical = false, .onGround = false };
     self.player = .{
-        .x = 0, .y = 0,
-        .size = .{.x = 32, .y = 64},
-        .vel = .{.x = 0, .y = 0},
+        .x = 0,
+        .y = 0,
+        .size = .{ .x = 32, .y = 64 },
+        .vel = .{ .x = 0, .y = 0 },
         .orientation = .vertical,
     };
     std.debug.assert(self.player.x <= self.player.y);
@@ -99,7 +121,7 @@ pub fn init(self: *Self, gpa: std.mem.Allocator, map: []rl.Rectangle, print_buff
 }
 
 pub fn deinit(self: *Self) void {
-    self.gpa.free(self.prop_materials);
+    _ = self;
 }
 
 fn increaseHoldTime(self: *Self, input: InputName, time: Seconds) void {
@@ -107,22 +129,45 @@ fn increaseHoldTime(self: *Self, input: InputName, time: Seconds) void {
 }
 
 pub fn update(self: *Self, delta: Seconds) !void {
-    if (rgui.button(.{ .x = 30, .y = 400, .width = 300, .height = 50 }, "Update physics parameters")) {
-        const buf = try rlzig.loadFileDynamic(self.gpa, "physics.zon", true, null);
+    if (rgui.button(.{ .x = 30, .y = 400, .width = 300, .height = 50 },
+                    "Update physics parameters")) {
+        const buf = try rlzig.loadFileDynamic(self.gpa, "physics.zon", true,
+                                              null);
         defer self.gpa.free(buf);
-        physics = try std.zon.parse.fromSlice(Physics, self.gpa, buf[0..buf.len-1 :0], null, .{});
+        physics = try std.zon.parse.fromSlice(Physics, self.gpa,
+            buf[0 .. buf.len - 1 :0], null, .{});
     }
- 
-    // if (inputMap.is(.down, .zoom)) self.camera.zoom += delta
-    // if (inputMap.is(.down, .pan)) self.camera.zoom -= delta;
 
     var hmove = true;
     if (inputMap.is(.down, .right)) {
         self.player.vel.x += physics.hAccel * delta;
-        self.moving_opposite_h = self.player.vel.x < 0.0;
+        // self.moving_opposite_h = self.player.vel.x < 0.0;
+        if (self.player.vel.x < 0.0) self.flags.insert(
+            .opposing_horizontal_speed)
+        else {
+            // if (self.flags.contains(.active_impulse) and
+            //     !self.collision.onGround and
+            //     @abs(self.player.vel.x) > physics.maxHVel
+            // )
+            //    self.player.vel.x -= physics.hAccel * delta;
+            self.flags.remove(.opposing_horizontal_speed);
+        }
+        // self.flags = .init(.{.opposing_horizontal_speed = self.player.vel.x
+        //     < 0.0});
     } else if (inputMap.is(.down, .left)) {
         self.player.vel.x -= physics.hAccel * delta;
-        self.moving_opposite_h = self.player.vel.x > 0.0;
+        if (self.player.vel.x > 0.0) self.flags.insert(
+            .opposing_horizontal_speed)
+        else {
+            // if (self.flags.contains(.active_impulse) and
+            //     !self.collision.onGround and
+            //     @abs(self.player.vel.x) > physics.maxHVel
+            // )
+            //    self.player.vel.x += physics.hAccel * delta;
+            self.flags.remove(.opposing_horizontal_speed);
+        }
+        // self.flags = .init(.{.opposing_horizontal_speed = self.player.vel.x
+        //     > 0.0});
     } else hmove = false;
 
     if (inputMap.is(.up, .duck) and self.player.orientation == .horizontal) {
@@ -141,72 +186,164 @@ pub fn update(self: *Self, delta: Seconds) !void {
                 if (steps > maxSteps) break :blk;
             }
         }
-        const collmany = collidingMany(self.player.rectangle(), self.map);
+
+        var index: usize = 0;
+        const collmany = collidingMany(self.player.rectangle(), self.map,
+            &index);
         _ = collmany;
 
-        if (collidingMany(self.player.rectangle(), self.map)) {
+        if (collidingMany(self.player.rectangle(), self.map, &index)) {
             self.player.x = initPos.x;
             self.player.y = initPos.y;
             self.player.orientation = .horizontal;
         } else self.player.orientation = .vertical;
     }
-    //else
+
     if (inputMap.is(.down, .duck) and self.player.orientation == .vertical) {
         self.player.orientation = .horizontal;
         var shifted = false;
-        const w: f32, const h: f32 = .{ self.player.size.x, self.player.size.y };
+        const w: f32, const h: f32 = .{ self.player.size.x,
+            self.player.size.y };
 
         if (self.collision.onGround) {
             self.player.y += (h - w) / 2.0;
             shifted = true;
         }
 
-        if (collidingMany(self.player.rectangle(), self.map)) {
+        var index: usize = 0;
+        if (collidingMany(self.player.rectangle(), self.map, &index)) {
             self.player.orientation = .vertical;
             if (shifted) self.player.y -= (h - w) / 2.0;
         }
     }
-    // else
-    //     self.player.orientation = if (inputMap.is(.down, .duck)) .horizontal
-    //         else .vertical;
 
     if (inputMap.is(.pressed, .jump) and self.collision.onGround) {
-        self.player.vel.y = -physics.jumpImpulse;
+        if (!self.flags.contains(.active_impulse))
+            self.player.vel.y = -physics.jumpImpulse
+        else
+            self.player.vel.y = -physics.jumpImpulseBoost;
     }
-    self.player.vel.x = rmath.clamp(self.player.vel.x, -physics.maxHVel, physics.maxHVel);
 
+    if (!self.flags.contains(.active_impulse)) {
+        self.player.vel.x = rmath.clamp(self.player.vel.x, -physics.maxHVel,
+            physics.maxHVel);
+    } else {
+        self.player.vel.x = rmath.clamp(self.player.vel.x,
+            -physics.maxHVelBoost, physics.maxHVelBoost);
+    }
+
+    self.prev_vel = self.player.vel;
     self.rmd = self.rmd.add(self.player.vel.scale(delta));
 
+    // move the player
     {
-        const vel = @Vector(2, i32){ @intFromFloat(std.math.sign(self.rmd.x) * @floor(@abs(self.rmd.x))), @intFromFloat(std.math.sign(self.rmd.y) * @floor(@abs(self.rmd.y))) };
+        const vel = @Vector(2, i32){
+            @intFromFloat(std.math.sign(self.rmd.x) *
+                @floor(@abs(self.rmd.x))),
+            @intFromFloat(std.math.sign(self.rmd.y) *
+                @floor(@abs(self.rmd.y))),
+        };
         self.rmd.x -= @floatFromInt(vel[0]);
         self.rmd.y -= @floatFromInt(vel[1]);
-        move(Player, rl.Rectangle, self.map, vel, &self.collision, &self.player);
+
+        var collision_index = move(Player, rl.Rectangle, self.map, vel,
+            &self.collision, &self.player);
+
+        self.collision.onGround = blk: {
+            if (self.player.vel.y > 0) {
+                break :blk self.collision.vertical;
+            }
+
+            if (self.player.vel.y < 0)
+                break :blk false;
+
+            // here, the vertical velocity must be zero, meaning there was
+            // no vertical motion this frame, and thus,
+            // `self.collision.vertical` should be false at this point.
+            std.debug.assert(!self.collision.vertical);
+
+            // this branch should be reached when the player has been
+            // on ground for more than one frame. the task now is to determine
+            // whether there is still valid ground below, updating the vertical
+            // collision accordingly, and if not, allowing code below to apply
+            // gravity.
+            var aabb = self.player.rectangle();
+            aabb.height += 1;
+            for (self.map, 0..) |prop, i| if (rl.checkCollisionRecs(prop,
+                aabb)
+            ) {
+                //_ = i;
+                // if the motion code works as expected, the original bounding
+                // box should NOT be colliding with anything
+                std.debug.assert(!rl.checkCollisionRecs(prop,
+                    self.player.rectangle()));
+                self.collision.vertical = true;
+                collision_index = i;
+                break :blk true;
+            };
+
+            break :blk false;
+        };
+
+        if (self.collision.vertical or self.collision.horizontal) {
+            const collision_material = self.prop_materials[collision_index];
+            // const colliding_prop = self.map[collision_index];
+
+            // determine collision response
+            switch (collision_material) {
+                .normal => {
+                    if (self.collision.vertical) {
+                        self.player.vel.y = 0;
+                    }
+                    if (self.collision.horizontal) {
+                        self.player.vel.x = 0;
+                    }
+                },
+                .impulse => {
+                    if (self.collision.vertical) {
+                        self.player.vel.y = 0;
+                    }
+                    if (self.collision.horizontal) {
+                        self.player.vel.x = 0;
+                    }
+                    self.flags.insert(.active_impulse);
+                },
+                .bounce => {
+                    if (self.collision.vertical) {
+                        self.player.vel.y *= -1;
+                    }
+                    if (self.collision.horizontal) {
+                        self.player.vel.x *= -1;
+                    }
+                },
+                .sticky => {},
+            }
+
+            if (collision_material == .normal)
+                self.flags.remove(.active_impulse);
+        }
+
+        if (!self.collision.vertical)
+            self.player.vel.y += physics.gravity * delta;
     }
 
-    //self.collision = fastMove(self.map, &self.player, self.player.vel.scale(delta));
+    //SELF.collision = fastMove(self.map, &self.player, self.player.vel.scale(
+        // delta));
 
-    if (self.collision.vertical) {
-        //self.collision.onGround = self.player.vel.y > 0.0;
-        self.player.vel.y = 0.0;
-    } else if (!collidingMany(&self.player.shifted(.{ .x = 0, .y = 1 }), self.map)) {
-        self.player.vel.y += physics.gravity * delta;
-    } else self.collision.onGround = true;
-
-    if ((self.moving_opposite_h or !hmove) and self.collision.onGround) blk: {
+    if ((self.flags.contains(.opposing_horizontal_speed) or !hmove) and
+        self.collision.onGround
+    ) blk: {
         self.moving_opposite_t += delta;
         if (@abs(self.player.vel.x) < physics.minSpeedThreshold) {
             self.player.vel.x = 0.0;
             break :blk;
         }
-        self.player.vel.x = self.init_drag_vel.x * std.math.pow(f32, 0.12, self.moving_opposite_t * 12.0);
+        self.player.vel.x = self.init_drag_vel.x * std.math.pow(f32, 0.12,
+            self.moving_opposite_t * 12.0);
     } else {
         self.moving_opposite_t = 0.0;
         self.init_drag_vel.x = self.player.vel.x;
     }
-
-    if (self.collision.horizontal)
-        self.player.vel.x = 0.0;
 
     // self.camera.target =  self.player.pos().add(self.player.size.scale(0.5)).
     //     subtract(rlzig.screenV().scale(0.5));
@@ -214,9 +351,11 @@ pub fn update(self: *Self, delta: Seconds) !void {
 }
 
 pub fn draw(self: Self) void {
+    rl.drawFPS(30,60);
     rl.beginMode2D(self.camera);
     //rl.drawRectangleLinesEx(self.deadzone, 4.0, .red);
-    for (self.map) |rec| rl.drawRectangleRec(rec, .{ .r = 0, .g = 100, .b = 243, .a = 255 });
+    for (self.map, 0..) |rec, i| rl.drawRectangleRec(rec,
+        PropMaterial.color_map.get(self.prop_materials[i]).?);
     self.player.draw();
     rl.endMode2D();
     const printed = std.fmt.bufPrint(self.print_buffer, "on ground: {s}\x00", .{if (self.collision.onGround) "true" else "false"}) catch unreachable;
@@ -232,11 +371,17 @@ pub fn camFollow(self: *Self, delta: Seconds) void {
 /// Moves `obj` in integer steps along two axes, if collisions are found,
 /// they're stored in `collision`, and `obj` steps back to the last
 /// non-colliding position.
-fn move(Movable: type, Solid: type, map: []Solid, vel: @Vector(2, i32), collision: *Collision, obj: *Movable) void {
+fn move(Movable: type, Solid: type, map: []Solid, vel: @Vector(2, i32),
+    collision: *Collision, obj: *Movable
+) usize {
     //std.debug.assert(!collidingMany(obj, map));
-    _ = moveX(map, &collision.horizontal, obj, vel[0]);
-    const y = moveY(map, &collision.vertical, obj, vel[1]);
-    collision.onGround = y == 0 and vel[1] > 0;
+    const h_index = moveX(map, &collision.horizontal, obj, vel[0]);
+    const v_index = moveY(map, &collision.vertical, obj, vel[1]);
+
+    // if no collisions are found, v_index (which is expected to be 0) will
+    // be returned. It can still be determined that no collision was found
+    // anyway, since `collision` is an out-parameter.
+    return if (collision.horizontal) h_index else v_index;
 }
 
 fn moveX(map: anytype, collision: *bool, obj: anytype, vel: i32) usize {
@@ -251,22 +396,24 @@ fn moveY(map: anytype, collision: *bool, obj: anytype, vel: i32) usize {
 /// collision. `axis` is intended to be a member of `obj`, since I don't
 /// know any way of ensuring this, this is juts a blueprint that implements
 /// `moveX` and `moveY`.
-fn moveAxis(map: anytype, obj: anytype, collision: *bool, vel: i32, axis: *f32) usize {
+fn moveAxis(map: anytype, obj: anytype, collision: *bool, vel: i32, axis: *f32
+) usize {
     const step: f16 = @floatFromInt(std.math.sign(vel));
     const steps: usize = @abs(vel);
     for (0..steps) |i| {
         axis.* += step;
-
-        // very expensive operation, checking collisions against every object
-        // every frame hurts efficiency in the long run.
-        if (collidingMany(obj, map)) {
+        _ = i;
+        // probably expensive in the long run, some form of broad-phase
+        // collision detection may be necessary eventually.
+        var index: usize = 0;
+        if (collidingMany(obj, map, &index)) {
             axis.* -= step;
             collision.* = true;
-            return i;
+            return index;
         }
     }
     collision.* = false;
-    return steps;
+    return 0;
 }
 
 fn recCenter(r: rl.Rectangle) rl.Vector2 {
@@ -302,30 +449,29 @@ fn fastMove(map: []rl.Rectangle, player: *Player, vel: rl.Vector2) Collision {
     return out;
 }
 
-fn _move(
-    map: []rl.Rectangle,
-    player: *Player,
-    collision: *bool,
-    vel: rl.Vector2,
-) void {
-    var newvel = vel;
-    for (map) |rec| {
-        if (willCollideWith(rec, player.rectangle(), newvel)) {
-            collision.* = true;
-            newvel = maxNonCollidingMotion(player.rectangle, rec, newvel);
-        }
-    }
-    std.debug.assert(blk: {
-        for (map) |rec| if (willCollideWith(player.rectangle, rec, newvel))
-            break :blk false;
-        break :blk true;
-    });
-    player.x += newvel.x;
-    player.y += newvel.y;
-}
+// fn _move(Shape: type, 
+// ) void {
+//     var newvel = vel;
+//     for (map) |rec| {
+//         if (willCollideWith(rec, player.rectangle(), newvel)) {
+//             collision.* = true;
+//             newvel = maxNonCollidingMotion(player.rectangle, rec, newvel);
+//         }
+//     }
+//     std.debug.assert(blk: {
+//         for (map) |rec| if (willCollideWith(player.rectangle, rec, newvel))
+//             break :blk false;
+//         break :blk true;
+//     });
+//     player.x += newvel.x;
+//     player.y += newvel.y;
+// }
 
-fn collidingMany(movable: anytype, solids: anytype) bool {
-    for (solids) |solid| if (colliding(movable, solid)) return true;
+fn collidingMany(movable: anytype, solids: anytype, index: *usize) bool {
+    for (solids, 0..) |solid, i| if (colliding(movable, solid)) {
+        index.* = i;
+        return true;
+    };
     return false;
 }
 
@@ -337,7 +483,8 @@ fn willCollideWith(a: rl.Rectangle, b: rl.Rectangle, v: rl.Vector2) bool {
 
 /// Given rectangles `a` and `b`, if `a` moves along `v` in 1 unit of time
 /// returns the time it takes for `a` to touch `b`
-fn maxNonCollidingMotion(a: rl.Rectangle, b: rl.Rectangle, v: rl.Vector2) rl.Vector2 {
+fn maxNonCollidingMotion(a: rl.Rectangle, b: rl.Rectangle, v: rl.Vector2
+) rl.Vector2 {
     std.debug.assert(willCollideWith(a, b, v));
     const axm, const axM = .{ a.x, a.x + a.width };
     const aym, const ayM = .{ a.y, a.y + a.height };

@@ -1,7 +1,10 @@
 .{
-	.gravity = 2000.0,
-	.hAccel = 2000.0,
-	.maxHVel = 400.0,
-	.jumpImpulse = 608,
-	.minSpeedThreshold = 1e-4,
+    .gravity = 2000,
+    .hAccel = 2000,
+    .hAccelBoost = 3000,
+    .maxHVel = 400,
+    .maxHVelBoost = 600,
+    .jumpImpulse = 608,
+    .jumpImpulseBoost = 930,
+    .minSpeedThreshold = 1e-4,
 }
