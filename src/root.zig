@@ -2,13 +2,13 @@ pub const std: type = @import("std");
 pub const rl: type = @import("raylib");
 pub const rgui: type = @import("raygui");
 
-pub const InputTag = enum { mouse, keyboard, gamepad };
-pub const Input = union(InputTag) {
+pub const InputDevice = enum { mouse, keyboard, gamepad };
+pub const HardwareInput = union(InputDevice) {
     pub const State = enum { up, down, pressed, released };
     mouse: rl.MouseButton,
     keyboard: rl.KeyboardKey,
     gamepad: struct {button: rl.GamepadButton, id: i32},
-    pub fn is(self: Input, state: State) bool { return switch (state) {
+    pub fn is(self: HardwareInput, state: State) bool { return switch (state) {
         .up => !self.is(.down),
         .down => switch (self) {
             .mouse => |mb| rl.isMouseButtonDown(mb),
@@ -266,7 +266,8 @@ pub const BlobArchive = struct {
     pub fn initBuffer(buffer: []align(@alignOf(u64)) const u8) @This() {
         return .{
             .buffer = buffer,
-            .offset_table = @alignCast(@call(.always_inline, parseOffsetTable, .{buffer})),
+            .offset_table = @alignCast(@call(.always_inline, parseOffsetTable,
+                .{buffer})),
         };
     }
 
@@ -289,8 +290,11 @@ pub const BlobArchive = struct {
 
         std.mem.bytesAsValue(usize, res.ptr).* = blobs.len;
         //std.debug.assert(std.mem.bytesAsValue(usize, &res).& == size);
-        var offset_table = @as([*]u64, @ptrCast(@alignCast(res.ptr + table_start)))[0..blobs.len];
-        std.debug.assert(@intFromPtr(offset_table.ptr) < @intFromPtr(res.ptr + res.len));
+        var offset_table = @as([*]u64,
+            @ptrCast(@alignCast(res.ptr + table_start))
+        )[0..blobs.len];
+        std.debug.assert(@intFromPtr(offset_table.ptr) < @intFromPtr(res.ptr
+            + res.len));
 
         // pack each blob into the `res` buffer
         var offset = data_offset;

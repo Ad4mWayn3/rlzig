@@ -1,0 +1,18 @@
+.{
+    .wasd = .{
+        .up = .{.{.keyboard = .w}},
+        .down = .{.{.keyboard = .s}},
+        .left = .{.{.keyboard = .a}},
+        .right = .{.{.keyboard = .d}},
+        .jump = .{.{.keyboard = .space}, .{.keyboard = .j}},
+        .crouch = .{.{.keyboard = .left_shift}, .{.keyboard = .k}},
+    },
+    .esdf = .{
+        .up = .{.{.keyboard = .e}},
+        .down = .{.{.keyboard = .d}},
+        .left = .{.{.keyboard = .s}},
+        .right = .{.{.keyboard = .f}},
+        .jump = .{.{.keyboard = .space}, .{.keyboard = .j}},
+        .crouch = .{.{.keyboard = .left_shift}, .{.keyboard = .k}},
+    },
+}

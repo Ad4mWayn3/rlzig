@@ -4,7 +4,7 @@ const rgui = rlzig.rgui;
 const rmath = rl.math;
 const std = rlzig.std;
 const Self = @This();
-const Input = rlzig.Input;
+const HardwareInput = rlzig.HardwareInput;
 const Seconds = f32;
 const Player = rlzig.Player;
 
@@ -27,14 +27,15 @@ const InputName = enum(u4) {
 };
 
 const InputMap = struct {
-    pub const Parent = rlzig.EnumMap(InputName, Input);
+    pub const Parent = rlzig.EnumMap(InputName, HardwareInput);
     parent: Parent,
 
-    pub fn is(self: *@This(), state: Input.State, name: InputName) bool {
-        return Input.is(self.parent.at(name), state);
+    pub fn is(self: *@This(), state: HardwareInput.State, name: InputName) bool {
+        return HardwareInput.is(self.parent.at(name), state);
     }
 };
 
+/// deprecated, any instance of this should be replaced by `input_map`
 var inputMap = InputMap{ .parent = .new(&.{
     .{ .up, .{ .keyboard = .e } },
     .{ .down, .{ .keyboard = .d } },
@@ -43,6 +44,21 @@ var inputMap = InputMap{ .parent = .new(&.{
     .{ .jump, .{ .keyboard = .space } },
     .{ .duck, .{ .keyboard = .z } },
 }) };
+
+var input_map: std.EnumMap(InputName, []const HardwareInput) = .init(.{
+        .up = &.{.{.keyboard = .w}},
+        .down = &.{.{.keyboard = .s}},
+        .left = &.{.{.keyboard = .a}},
+        .right = &.{.{.keyboard = .d}},
+        .jump = &.{.{.keyboard = .space}, .{.keyboard = .j}},
+        .duck = &.{.{.keyboard = .left_shift}, .{.keyboard = .k}},
+});
+
+fn inputMapQuery(state: HardwareInput.State, name: InputName) bool {
+    for (input_map.getAssertContains(name)) |hardware_input|
+        if (hardware_input.is(state)) return true;
+    return false;
+}
 
 const Physics = struct {
     const Float = f32;
@@ -139,7 +155,7 @@ pub fn update(self: *Self, delta: Seconds) !void {
     }
 
     var hmove = true;
-    if (inputMap.is(.down, .right)) {
+    if (inputMapQuery(.down, .right)) {
         self.player.vel.x += physics.hAccel * delta;
         // self.moving_opposite_h = self.player.vel.x < 0.0;
         if (self.player.vel.x < 0.0) self.flags.insert(
@@ -154,7 +170,7 @@ pub fn update(self: *Self, delta: Seconds) !void {
         }
         // self.flags = .init(.{.opposing_horizontal_speed = self.player.vel.x
         //     < 0.0});
-    } else if (inputMap.is(.down, .left)) {
+    } else if (inputMapQuery(.down, .left)) {
         self.player.vel.x -= physics.hAccel * delta;
         if (self.player.vel.x > 0.0) self.flags.insert(
             .opposing_horizontal_speed)
@@ -170,7 +186,7 @@ pub fn update(self: *Self, delta: Seconds) !void {
         //     > 0.0});
     } else hmove = false;
 
-    if (inputMap.is(.up, .duck) and self.player.orientation == .horizontal) {
+    if (inputMapQuery(.released, .duck) and self.player.orientation == .horizontal) {
         self.player.orientation = .vertical;
         const isColliding = rl.checkCollisionRecs;
         const initPos = self.player.pos();
@@ -199,7 +215,7 @@ pub fn update(self: *Self, delta: Seconds) !void {
         } else self.player.orientation = .vertical;
     }
 
-    if (inputMap.is(.down, .duck) and self.player.orientation == .vertical) {
+    if (inputMapQuery(.pressed, .duck) and self.player.orientation == .vertical) {
         self.player.orientation = .horizontal;
         var shifted = false;
         const w: f32, const h: f32 = .{ self.player.size.x,
@@ -217,7 +233,7 @@ pub fn update(self: *Self, delta: Seconds) !void {
         }
     }
 
-    if (inputMap.is(.pressed, .jump) and self.collision.onGround) {
+    if (inputMapQuery(.pressed, .jump) and self.collision.onGround) {
         if (!self.flags.contains(.active_impulse))
             self.player.vel.y = -physics.jumpImpulse
         else
@@ -327,9 +343,6 @@ pub fn update(self: *Self, delta: Seconds) !void {
             self.player.vel.y += physics.gravity * delta;
     }
 
-    //SELF.collision = fastMove(self.map, &self.player, self.player.vel.scale(
-        // delta));
-
     if ((self.flags.contains(.opposing_horizontal_speed) or !hmove) and
         self.collision.onGround
     ) blk: {
@@ -365,7 +378,11 @@ pub fn draw(self: Self) void {
 }
 
 pub fn camFollow(self: *Self, delta: Seconds) void {
-    rlzig.DeadzoneCamera2D.follow(.{ .cam = &self.camera, .deadzone = &self.deadzone }, self.player.center(), delta);
+    rlzig.DeadzoneCamera2D.follow(.{
+            .cam = &self.camera,
+            .deadzone = &self.deadzone
+        }, self.player.center(), delta
+    );
 }
 
 /// Moves `obj` in integer steps along two axes, if collisions are found,
@@ -448,24 +465,6 @@ fn fastMove(map: []rl.Rectangle, player: *Player, vel: rl.Vector2) Collision {
     };
     return out;
 }
-
-// fn _move(Shape: type, 
-// ) void {
-//     var newvel = vel;
-//     for (map) |rec| {
-//         if (willCollideWith(rec, player.rectangle(), newvel)) {
-//             collision.* = true;
-//             newvel = maxNonCollidingMotion(player.rectangle, rec, newvel);
-//         }
-//     }
-//     std.debug.assert(blk: {
-//         for (map) |rec| if (willCollideWith(player.rectangle, rec, newvel))
-//             break :blk false;
-//         break :blk true;
-//     });
-//     player.x += newvel.x;
-//     player.y += newvel.y;
-// }
 
 fn collidingMany(movable: anytype, solids: anytype, index: *usize) bool {
     for (solids, 0..) |solid, i| if (colliding(movable, solid)) {

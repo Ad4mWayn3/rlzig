@@ -169,7 +169,7 @@ pub fn draw(self: Self, player: *Player) !void {
     // the need to run over the array twice.
     for (self.map.items, 0..) |rec, i| {
         if (self.selected.isSet(i)) {
-            rl.drawRectangleLinesEx(rec, 2.5, .dark_blue);
+            rl.drawRectangleLinesEx(rec, 2.5, .white);
         }
     }
 
